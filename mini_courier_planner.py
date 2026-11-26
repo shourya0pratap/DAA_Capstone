@@ -4,21 +4,29 @@ Project: Mini-Courier Planner
 Description: Integrated courier planning prototype combining Merge Sort,
              0/1 Knapsack (Dynamic Programming), Dijkstra's Shortest Path,
              and Nearest-Neighbor TSP Approximation with empirical benchmarking.
+
+Usage:
+    python mini_courier_planner.py                      # built-in Gurugram demo + benchmarks
+    python mini_courier_planner.py --no-benchmark       # demo only
+    python mini_courier_planner.py --parcels data/city2_parcels.csv \
+        --roads data/city2_roads.csv --locations data/city2_locations.csv --capacity 20
 """
 
+import argparse
+import csv
 import heapq
+import os
 import random
 import time
 from dataclasses import dataclass
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
-# Optional matplotlib import for generating the Phase 4 runtime chart image
-try:
-    import matplotlib.pyplot as plt
-    HAS_MATPLOTLIB = True
-except ImportError:
-    HAS_MATPLOTLIB = False
+import matplotlib
+matplotlib.use("Agg")  # Render charts to file without needing a display window
+import matplotlib.pyplot as plt
 
+# Average van speed used to convert route distance into arrival time (minutes)
+VAN_SPEED_KMPH = 30.0
 
 # =====================================================================
 # PHASE 1: DATA STRUCTURES & PROBLEM DESIGN
@@ -43,7 +51,7 @@ class DeliveryGraph:
         self.num_nodes = num_nodes
         self.adj: Dict[int, List[Tuple[int, float]]] = {i: [] for i in range(num_nodes)}
         self.node_names = node_names or {i: f"Loc_{i}" for i in range(num_nodes)}
-        self.node_names[0] = "Central_Hub(0)"
+        self.node_names.setdefault(0, "Central_Hub(0)")
 
     def add_road(self, u: int, v: int, distance: float):
         self.adj[u].append((v, distance))
@@ -57,6 +65,84 @@ class DeliveryGraph:
 
 
 # =====================================================================
+# PHASE 1B: DATASETS (BUILT-IN SAMPLE + CSV LOADER FOR UNSEEN INPUTS)
+# =====================================================================
+
+def build_sample_dataset() -> Tuple[DeliveryGraph, List[Parcel], int]:
+    """Built-in 7-location Gurugram network used for the demonstration trace.
+    The same data is stored in data/sample_*.csv."""
+    node_names = {
+        0: "Central_Hub(0)",
+        1: "Sector_14(1)",
+        2: "Cyber_City(2)",
+        3: "MG_Road(3)",
+        4: "Golf_Course(4)",
+        5: "Sohna_Road(5)",
+        6: "Udyog_Vihar(6)",
+    }
+    graph = DeliveryGraph(num_nodes=7, node_names=node_names)
+    roads = [
+        (0, 1, 4.0), (0, 3, 6.5), (0, 5, 8.0),
+        (1, 2, 5.0), (1, 6, 3.5),
+        (2, 3, 2.5), (2, 6, 3.0),
+        (3, 4, 4.0), (4, 5, 5.5), (3, 5, 7.0)
+    ]
+    for u, v, w in roads:
+        graph.add_road(u, v, w)
+
+    van_capacity = 15  # 15 kg max load for single trip
+    parcels = [
+        Parcel("P01", destination=2, weight=4, value=40, deadline=90),
+        Parcel("P02", destination=5, weight=7, value=60, deadline=60),
+        Parcel("P03", destination=1, weight=3, value=35, deadline=45),
+        Parcel("P04", destination=4, weight=5, value=50, deadline=60),
+        Parcel("P05", destination=6, weight=6, value=45, deadline=120),
+        Parcel("P06", destination=3, weight=2, value=25, deadline=45),
+        Parcel("P07", destination=4, weight=8, value=55, deadline=150),
+    ]
+    return graph, parcels, van_capacity
+
+
+def load_dataset_from_csv(
+    parcels_csv: str, roads_csv: str, locations_csv: Optional[str] = None
+) -> Tuple[DeliveryGraph, List[Parcel]]:
+    """
+    Loads an external (possibly unseen) dataset.
+      parcels_csv   : parcel_id,destination,weight,value,deadline
+      roads_csv     : u,v,distance
+      locations_csv : node_id,name   (optional; node 0 must be the hub)
+    """
+    with open(parcels_csv, newline="", encoding="utf-8") as f:
+        parcels = [
+            Parcel(row["parcel_id"].strip(), int(row["destination"]), int(row["weight"]),
+                   int(row["value"]), int(row["deadline"]))
+            for row in csv.DictReader(f)
+        ]
+
+    with open(roads_csv, newline="", encoding="utf-8") as f:
+        roads = [(int(r["u"]), int(r["v"]), float(r["distance"])) for r in csv.DictReader(f)]
+
+    node_names = None
+    if locations_csv:
+        with open(locations_csv, newline="", encoding="utf-8") as f:
+            node_names = {int(r["node_id"]): r["name"].strip() for r in csv.DictReader(f)}
+
+    # Number of nodes = largest node ID referenced anywhere + 1
+    max_node = max([max(u, v) for u, v, _ in roads] + [p.destination for p in parcels] + [0])
+    if node_names:
+        max_node = max(max_node, max(node_names))
+    num_nodes = max_node + 1
+    if node_names:
+        for i in range(num_nodes):
+            node_names.setdefault(i, f"Loc_{i}")
+
+    graph = DeliveryGraph(num_nodes=num_nodes, node_names=node_names)
+    for u, v, w in roads:
+        graph.add_road(u, v, w)
+    return graph, parcels
+
+
+# =====================================================================
 # PHASE 2A: PACKAGE PRIORITIZATION (MERGE SORT)
 # =====================================================================
 
@@ -64,6 +150,8 @@ def merge_sort_parcels(parcels: List[Parcel]) -> List[Parcel]:
     """
     Sorts parcels primarily by earliest deadline (ascending), and secondarily
     by priority value-to-weight density (descending) using Merge Sort.
+    Merge Sort is chosen because it is stable and guarantees O(N log N)
+    even in the worst case (Quick Sort can degrade to O(N^2)).
     Time Complexity: O(N log N) | Space Complexity: O(N)
     """
     if len(parcels) <= 1:
@@ -83,6 +171,7 @@ def _merge(left: List[Parcel], right: List[Parcel]) -> List[Parcel]:
     while i < len(left) and j < len(right):
         # Primary key: smaller deadline first
         # Secondary key: higher value/weight density first
+        # "<=" keeps equal keys in original order, which makes the sort stable
         if (left[i].deadline, -left[i].density) <= (right[j].deadline, -right[j].density):
             merged.append(left[i])
             i += 1
@@ -128,6 +217,22 @@ def knapsack_dp(parcels: List[Parcel], capacity: int) -> Tuple[int, List[Parcel]
 
     selected_parcels.reverse()  # Maintain sorted deadline order
     return dp[n][capacity], selected_parcels, dp
+
+
+def knapsack_dp_optimized(parcels: List[Parcel], capacity: int) -> int:
+    """
+    Phase 4 optimization: space-optimized 0/1 Knapsack using a single 1-D row.
+    Iterating w from high to low ensures each parcel is used at most once.
+    Time Complexity: O(N * W) | Space Complexity: O(W)
+    Returns only the optimal value (the full table is needed for backtracking).
+    """
+    dp = [0] * (capacity + 1)
+    for p in parcels:
+        for w in range(capacity, p.weight - 1, -1):
+            candidate = dp[w - p.weight] + p.value
+            if candidate > dp[w]:
+                dp[w] = candidate
+    return dp[capacity]
 
 
 # =====================================================================
@@ -208,9 +313,10 @@ def tsp_nearest_neighbor(
 
     while unvisited:
         # Greedily pick the nearest unvisited delivery stop
-        nearest_stop = min(unvisited, key=lambda stop: all_pairs_dist[curr_node][stop])
+        # (ties broken by smaller node ID so the output is deterministic)
+        nearest_stop = min(unvisited, key=lambda stop: (all_pairs_dist[curr_node][stop], stop))
         step_dist = all_pairs_dist[curr_node][nearest_stop]
-        
+
         # Reconstruct intermediate road intersections between curr_node and nearest_stop
         sub_path = reconstruct_path(all_pairs_parent[curr_node], nearest_stop)
         detailed_road_path.extend(sub_path[1:])
@@ -230,48 +336,35 @@ def tsp_nearest_neighbor(
     return tour_stops, detailed_road_path, round(total_distance, 2)
 
 
+def compute_arrival_times(
+    graph: DeliveryGraph, tour_stops: List[int], speed_kmph: float = VAN_SPEED_KMPH
+) -> Dict[int, float]:
+    """
+    Converts the cumulative route distance into the arrival time (minutes after
+    dispatch) at each delivery stop, so parcel deadlines can be verified.
+    """
+    arrival = {}
+    km_so_far = 0.0
+    for a, b in zip(tour_stops, tour_stops[1:-1]):  # skip the final return to hub
+        dists, _ = dijkstra_shortest_paths(graph, a)
+        km_so_far += dists[b]
+        arrival[b] = round(km_so_far / speed_kmph * 60, 1)
+    return arrival
+
+
 # =====================================================================
 # SAMPLE DEMONSTRATION (PHASES 1 - 3 OUTPUT TRACE)
 # =====================================================================
 
-def run_demonstration():
+def run_demonstration(graph: DeliveryGraph, raw_parcels: List[Parcel], van_capacity: int,
+                      title: str = "Gurugram sample network"):
+    node_names = graph.node_names
     print("=" * 72)
     print("         MINI-COURIER PLANNER — CAPSTONE DEMONSTRATION")
+    print(f"         Dataset: {title}")
     print("=" * 72)
 
-    # 1. Build Sample Delivery Network (7 Locations in Gurugram)
-    node_names = {
-        0: "Central_Hub(0)",
-        1: "Sector_14(1)",
-        2: "Cyber_City(2)",
-        3: "MG_Road(3)",
-        4: "Golf_Course(4)",
-        5: "Sohna_Road(5)",
-        6: "Udyog_Vihar(6)",
-    }
-    graph = DeliveryGraph(num_nodes=7, node_names=node_names)
-    roads = [
-        (0, 1, 4.0), (0, 3, 6.5), (0, 5, 8.0),
-        (1, 2, 5.0), (1, 6, 3.5),
-        (2, 3, 2.5), (2, 6, 3.0),
-        (3, 4, 4.0), (4, 5, 5.5), (3, 5, 7.0)
-    ]
-    for u, v, w in roads:
-        graph.add_road(u, v, w)
-
     graph.display_graph()
-
-    # 2. Define Incoming Parcels & Van Capacity
-    van_capacity = 15  # 15 kg max load for single trip
-    raw_parcels = [
-        Parcel("P01", destination=2, weight=4, value=40, deadline=90),
-        Parcel("P02", destination=5, weight=7, value=60, deadline=60),
-        Parcel("P03", destination=1, weight=3, value=35, deadline=45),
-        Parcel("P04", destination=4, weight=5, value=50, deadline=60),
-        Parcel("P05", destination=6, weight=6, value=45, deadline=120),
-        Parcel("P06", destination=3, weight=2, value=25, deadline=45),
-        Parcel("P07", destination=4, weight=8, value=55, deadline=150),
-    ]
 
     # --- PHASE 2A: SORTING ---
     print("\n" + "=" * 72)
@@ -289,18 +382,22 @@ def run_demonstration():
     print("=" * 72)
     max_val, packed_parcels, dp_table = knapsack_dp(sorted_parcels, van_capacity)
 
-    print("\nDP State Table (Rows = Parcels in Sorted Order, Columns = Capacity 0..15 kg):")
-    header = "Parcel | " + " ".join([f"{w:>3}" for w in range(van_capacity + 1)])
-    print(header)
-    print("-" * len(header))
-    for idx, row in enumerate(dp_table):
-        label = "None  " if idx == 0 else f"{sorted_parcels[idx-1].parcel_id}    "
-        print(f"{label} | " + " ".join([f"{val:>3}" for val in row]))
+    # Only print the full table when it is small enough to read
+    if van_capacity <= 30 and len(sorted_parcels) <= 20:
+        print(f"\nDP State Table (Rows = Parcels in Sorted Order, Columns = Capacity 0..{van_capacity} kg):")
+        header = f"{'Parcel':<6} | " + " ".join([f"{w:>3}" for w in range(van_capacity + 1)])
+        print(header)
+        print("-" * len(header))
+        for idx, row in enumerate(dp_table):
+            label = "None" if idx == 0 else sorted_parcels[idx - 1].parcel_id
+            print(f"{label:<6} | " + " ".join([f"{val:>3}" for val in row]))
 
     total_wt = sum(p.weight for p in packed_parcels)
     print(f"\n-> Optimal Priority Score Achieved : {max_val}")
     print(f"-> Total Packed Weight             : {total_wt} / {van_capacity} kg")
     print(f"-> Selected Parcels for Trip       : {[p.parcel_id for p in packed_parcels]}")
+    left_behind = [p.parcel_id for p in sorted_parcels if p not in packed_parcels]
+    print(f"-> Deferred to Next Trip           : {left_behind}")
 
     # --- PHASE 3A: DIJKSTRA'S SHORTEST PATHS FROM HUB ---
     print("\n" + "=" * 72)
@@ -308,6 +405,9 @@ def run_demonstration():
     print("=" * 72)
     hub_dists, hub_parents = dijkstra_shortest_paths(graph, source=0)
     for target in range(1, graph.num_nodes):
+        if hub_dists[target] == float("inf"):
+            print(f"  To {node_names[target]:<16}: unreachable")
+            continue
         path_nodes = reconstruct_path(hub_parents, target)
         path_str = " -> ".join([node_names[n] for n in path_nodes])
         print(f"  To {node_names[target]:<16}: {hub_dists[target]:>4.1f} km | Path: {path_str}")
@@ -316,13 +416,31 @@ def run_demonstration():
     print("\n" + "=" * 72)
     print("PHASE 3B: FINAL DELIVERY ROUTE (NEAREST-NEIGHBOR TSP APPROXIMATION)")
     print("=" * 72)
-    target_stops = list({p.destination for p in packed_parcels})
+    target_stops = sorted({p.destination for p in packed_parcels})
     tour_stops, full_road_path, total_km = tsp_nearest_neighbor(graph, target_stops, start_hub=0)
 
     print(f"Required Customer Stops : {[node_names[s] for s in target_stops]}")
     print(f"Ordered Stop Sequence   : {' -> '.join([node_names[s] for s in tour_stops])}")
     print(f"Turn-by-Turn Road Route : {' -> '.join([node_names[s] for s in full_road_path])}")
     print(f"Total Route Distance    : {total_km:.2f} km")
+
+    # --- DEADLINE VERIFICATION ---
+    print(f"\nDeadline Check (van speed = {VAN_SPEED_KMPH:.0f} km/h):")
+    arrival = compute_arrival_times(graph, tour_stops)
+    print(f"  {'ID':<6} {'Stop':<18} {'Arrive(m)':>10} {'Deadline(m)':>12}  Status")
+    late = 0
+    for p in packed_parcels:
+        t = arrival[p.destination]
+        ok = t <= p.deadline
+        late += 0 if ok else 1
+        print(f"  {p.parcel_id:<6} {node_names[p.destination]:<18} {t:>10.1f} {p.deadline:>12}  {'ON TIME' if ok else 'LATE'}")
+    print(f"  -> {len(packed_parcels) - late}/{len(packed_parcels)} packed parcels delivered on time")
+
+    return {
+        "sorted": sorted_parcels, "max_value": max_val, "packed": packed_parcels,
+        "tour": tour_stops, "road_path": full_road_path, "total_km": total_km,
+        "arrival": arrival,
+    }
 
 
 # =====================================================================
@@ -357,74 +475,126 @@ def generate_synthetic_dataset(num_parcels: int, num_nodes: int, seed: int = 42)
     return parcels, graph
 
 
-def run_benchmarks():
+def _best_time_ms(fn: Callable, repeats: int = 3):
+    """Runs fn() `repeats` times and returns (result, best_time_ms).
+    Taking the minimum filters out noise from the OS and other programs."""
+    best = float("inf")
+    result = None
+    for _ in range(repeats):
+        t0 = time.perf_counter()
+        result = fn()
+        best = min(best, (time.perf_counter() - t0) * 1000)
+    return result, best
+
+
+def run_benchmarks(output_dir: str = "results"):
     print("\n" + "=" * 72)
     print("PHASE 4: PERFORMANCE TESTING across SMALL, MEDIUM, AND LARGE DATASETS")
     print("=" * 72)
 
     # Test configs: (Label, Num_Parcels N, Van_Capacity W, Graph_Nodes V)
     test_configs = [
-        ("Small ", 50,   100,  25),
+        ("Small", 50,   100,  25),
         ("Medium", 250,  300,  75),
-        ("Large ", 600,  500,  150),
+        ("Large", 600,  500,  150),
         ("X-Large", 1200, 800, 250),
     ]
 
     results = []
-    print(f"{'Dataset':<8} | {'N':>5} {'W':>5} {'V':>4} | {'MergeSort(ms)':>13} {'Knapsack(ms)':>13} {'Dijkstra(ms)':>13} {'TSP_Route(ms)':>13} | {'Total(ms)':>10}")
-    print("-" * 98)
+    print("(each step timed 3 times; best run reported)")
+    print(f"{'Dataset':<8} | {'N':>5} {'W':>5} {'V':>4} {'K':>4} | {'MergeSort':>10} {'Knapsack':>10} {'Knap-1D':>10} {'Dijkstra':>10} {'NN-TSP':>10} | {'Total(ms)':>10}")
+    print("-" * 105)
 
     for label, n, w, v in test_configs:
         parcels, graph = generate_synthetic_dataset(n, v)
 
-        # 1. Benchmark Merge Sort
-        t0 = time.perf_counter()
-        sorted_p = merge_sort_parcels(parcels)
-        t_sort = (time.perf_counter() - t0) * 1000
+        # 1. Merge Sort
+        sorted_p, t_sort = _best_time_ms(lambda: merge_sort_parcels(parcels))
+        # Correctness check against Python's built-in Timsort
+        assert [p.parcel_id for p in sorted_p] == \
+            [p.parcel_id for p in sorted(parcels, key=lambda p: (p.deadline, -p.density))]
 
-        # 2. Benchmark 0/1 Knapsack DP
-        t0 = time.perf_counter()
-        _, selected_p, _ = knapsack_dp(sorted_p, w)
-        t_knap = (time.perf_counter() - t0) * 1000
+        # 2. 0/1 Knapsack DP (full table + backtracking)
+        (best_val, selected_p, _), t_knap = _best_time_ms(lambda: knapsack_dp(sorted_p, w))
 
-        # 3. Benchmark Single-Source Dijkstra from Hub
-        t0 = time.perf_counter()
-        dijkstra_shortest_paths(graph, source=0)
-        t_dijk = (time.perf_counter() - t0) * 1000
+        # 2b. Space-optimized 1-D knapsack (value only) — must agree with the 2-D version
+        best_val_1d, t_knap1d = _best_time_ms(lambda: knapsack_dp_optimized(sorted_p, w))
+        assert best_val == best_val_1d
+        assert sum(p.weight for p in selected_p) <= w
 
-        # 4. Benchmark Nearest-Neighbor TSP across selected stops
-        stops = list({p.destination for p in selected_p})
-        t0 = time.perf_counter()
-        tsp_nearest_neighbor(graph, stops, start_hub=0)
-        t_tsp = (time.perf_counter() - t0) * 1000
+        # 3. Single-Source Dijkstra from Hub
+        _, t_dijk = _best_time_ms(lambda: dijkstra_shortest_paths(graph, source=0))
+
+        # 4. Nearest-Neighbor TSP across selected stops
+        stops = sorted({p.destination for p in selected_p})
+        (tour, _, _), t_tsp = _best_time_ms(lambda: tsp_nearest_neighbor(graph, stops, start_hub=0))
+        assert set(tour[1:-1]) == set(stops) and tour[0] == tour[-1] == 0
 
         total_ms = t_sort + t_knap + t_dijk + t_tsp
-        results.append((label.strip(), n, t_sort, t_knap, t_dijk, t_tsp))
-        print(f"{label:<8} | {n:>5} {w:>5} {v:>4} | {t_sort:>13.3f} {t_knap:>13.3f} {t_dijk:>13.3f} {t_tsp:>13.3f} | {total_ms:>10.3f}")
+        results.append((label, n, w, v, len(stops), t_sort, t_knap, t_knap1d, t_dijk, t_tsp, total_ms))
+        print(f"{label:<8} | {n:>5} {w:>5} {v:>4} {len(stops):>4} | {t_sort:>10.3f} {t_knap:>10.3f} {t_knap1d:>10.3f} {t_dijk:>10.3f} {t_tsp:>10.3f} | {total_ms:>10.3f}")
 
-    # Generate visual matplotlib chart if installed
-    if HAS_MATPLOTLIB:
-        labels = [r[0] for r in results]
-        sort_times = [r[2] for r in results]
-        knap_times = [r[3] for r in results]
-        dijk_times = [r[4] for r in results]
-        tsp_times = [r[5] for r in results]
+    print("\n[Correctness] Merge Sort == built-in sort, 2-D DP == 1-D DP, every tour visits all stops: PASSED")
 
-        plt.figure(figsize=(9, 5))
-        plt.plot(labels, sort_times, marker="o", label="Merge Sort O(N log N)")
-        plt.plot(labels, knap_times, marker="s", label="0/1 Knapsack DP O(N*W)")
-        plt.plot(labels, dijk_times, marker="^", label="Single Dijkstra O((V+E) log V)")
-        plt.plot(labels, tsp_times, marker="d", label="Nearest-Neighbor TSP O(K*(V+E)log V + K²)")
-        plt.title("Mini-Courier Planner: Algorithmic Runtime Scaling")
-        plt.xlabel("Dataset Scale (Increasing N, W, V)")
-        plt.ylabel("Execution Time (ms)")
-        plt.grid(True, linestyle="--", alpha=0.6)
-        plt.legend()
-        plt.tight_layout()
-        plt.savefig("runtime_comparison.png", dpi=150)
-        print("\n[Chart Saved] 'runtime_comparison.png' generated for report inclusion.")
+    os.makedirs(output_dir, exist_ok=True)
+
+    # Save raw numbers so the report table can be reproduced
+    csv_path = os.path.join(output_dir, "benchmark_results.csv")
+    with open(csv_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["dataset", "N", "W", "V", "K_stops", "merge_sort_ms", "knapsack_2d_ms",
+                         "knapsack_1d_ms", "dijkstra_ms", "nn_tsp_ms", "total_ms"])
+        for r in results:
+            writer.writerow([r[0], r[1], r[2], r[3], r[4]] + [f"{x:.3f}" for x in r[5:]])
+    print(f"[Data Saved]  '{csv_path}'")
+
+    # Runtime chart
+    labels = [r[0] for r in results]
+    plt.figure(figsize=(9, 5))
+    plt.plot(labels, [r[5] for r in results], marker="o", label="Merge Sort O(N log N)")
+    plt.plot(labels, [r[6] for r in results], marker="s", label="0/1 Knapsack DP O(N*W)")
+    plt.plot(labels, [r[7] for r in results], marker="x", linestyle="--", label="Knapsack 1-D (optimized) O(N*W), O(W) space")
+    plt.plot(labels, [r[8] for r in results], marker="^", label="Single Dijkstra O((V+E) log V)")
+    plt.plot(labels, [r[9] for r in results], marker="d", label="Nearest-Neighbor TSP O(K*(V+E)log V + K²)")
+    plt.title("Mini-Courier Planner: Algorithmic Runtime Scaling")
+    plt.xlabel("Dataset Scale (Increasing N, W, V)")
+    plt.ylabel("Execution Time (ms)")
+    plt.grid(True, linestyle="--", alpha=0.6)
+    plt.legend()
+    plt.tight_layout()
+    chart_path = os.path.join(output_dir, "runtime_comparison.png")
+    plt.savefig(chart_path, dpi=150)
+    plt.close()
+    print(f"[Chart Saved] '{chart_path}' generated for report inclusion.")
+    return results
+
+
+# =====================================================================
+# ENTRY POINT
+# =====================================================================
+
+def main():
+    parser = argparse.ArgumentParser(description="Mini-Courier Planner (DAA Capstone)")
+    parser.add_argument("--parcels", help="CSV of parcels: parcel_id,destination,weight,value,deadline")
+    parser.add_argument("--roads", help="CSV of roads: u,v,distance")
+    parser.add_argument("--locations", help="Optional CSV of location names: node_id,name")
+    parser.add_argument("--capacity", type=int, default=15, help="Van capacity in kg (default 15)")
+    parser.add_argument("--no-benchmark", action="store_true", help="Skip the Phase 4 benchmarks")
+    parser.add_argument("--output-dir", default="results", help="Folder for chart and benchmark CSV")
+    args = parser.parse_args()
+
+    if args.parcels or args.roads:
+        if not (args.parcels and args.roads):
+            parser.error("--parcels and --roads must be given together")
+        graph, parcels = load_dataset_from_csv(args.parcels, args.roads, args.locations)
+        run_demonstration(graph, parcels, args.capacity, title=os.path.basename(args.parcels))
+    else:
+        graph, parcels, capacity = build_sample_dataset()
+        run_demonstration(graph, parcels, capacity)
+
+    if not args.no_benchmark:
+        run_benchmarks(args.output_dir)
 
 
 if __name__ == "__main__":
-    run_demonstration()
-    run_benchmarks()
+    main()

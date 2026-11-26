@@ -1,0 +1,18 @@
+test_sample_csv_matches_builtin (test_planner.TestCsvLoader.test_sample_csv_matches_builtin) ... ok
+test_matches_floyd_warshall (test_planner.TestDijkstra.test_matches_floyd_warshall) ... ok
+test_sample_distances (test_planner.TestDijkstra.test_sample_distances) ... ok
+test_unreachable_node (test_planner.TestDijkstra.test_unreachable_node) ... ok
+test_matches_brute_force (test_planner.TestKnapsack.test_matches_brute_force) ... ok
+test_nothing_fits (test_planner.TestKnapsack.test_nothing_fits) ... ok
+test_sample_result (test_planner.TestKnapsack.test_sample_result) ... ok
+test_edge_cases (test_planner.TestMergeSort.test_edge_cases) ... ok
+test_matches_builtin_sort (test_planner.TestMergeSort.test_matches_builtin_sort) ... ok
+test_sample_order (test_planner.TestMergeSort.test_sample_order) ... ok
+test_arrival_times (test_planner.TestNearestNeighborTSP.test_arrival_times) ... ok
+test_sample_route (test_planner.TestNearestNeighborTSP.test_sample_route) ... ok
+test_tour_is_valid_and_distance_consistent (test_planner.TestNearestNeighborTSP.test_tour_is_valid_and_distance_consistent) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.166s
+
+OK

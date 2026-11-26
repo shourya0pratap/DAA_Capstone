@@ -1,0 +1,3 @@
+Sample dataset : NN = 26.0 km, optimal = 26.0 km
+City2 dataset  : NN = 39.0 km, optimal = 39.0 km
+30 random cases (<= 7 stops): mean NN/optimal = 1.070, worst = 1.206, NN optimal in 7/30

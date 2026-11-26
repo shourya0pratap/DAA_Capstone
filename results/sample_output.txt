@@ -1,0 +1,88 @@
+========================================================================
+         MINI-COURIER PLANNER — CAPSTONE DEMONSTRATION
+         Dataset: Gurugram sample network
+========================================================================
+
+--- Customer Delivery Network (Adjacency List) ---
+  [0] Central_Hub(0)     -> Sector_14(1) (4.0 km), MG_Road(3) (6.5 km), Sohna_Road(5) (8.0 km)
+  [1] Sector_14(1)       -> Central_Hub(0) (4.0 km), Cyber_City(2) (5.0 km), Udyog_Vihar(6) (3.5 km)
+  [2] Cyber_City(2)      -> Sector_14(1) (5.0 km), MG_Road(3) (2.5 km), Udyog_Vihar(6) (3.0 km)
+  [3] MG_Road(3)         -> Central_Hub(0) (6.5 km), Cyber_City(2) (2.5 km), Golf_Course(4) (4.0 km), Sohna_Road(5) (7.0 km)
+  [4] Golf_Course(4)     -> MG_Road(3) (4.0 km), Sohna_Road(5) (5.5 km)
+  [5] Sohna_Road(5)      -> Central_Hub(0) (8.0 km), Golf_Course(4) (5.5 km), MG_Road(3) (7.0 km)
+  [6] Udyog_Vihar(6)     -> Sector_14(1) (3.5 km), Cyber_City(2) (3.0 km)
+
+========================================================================
+PHASE 2A: PACKAGE PRIORITIZATION (MERGE SORT BY DEADLINE & DENSITY)
+========================================================================
+ID     Dest_Node          Weight(kg)   Value    Deadline(m)   Val/Wt
+------------------------------------------------------------------------
+P06    MG_Road(3)         2            25       45            12.5
+P03    Sector_14(1)       3            35       45            11.67
+P04    Golf_Course(4)     5            50       60            10.0
+P02    Sohna_Road(5)      7            60       60            8.57
+P01    Cyber_City(2)      4            40       90            10.0
+P05    Udyog_Vihar(6)     6            45       120           7.5
+P07    Golf_Course(4)     8            55       150           6.88
+
+========================================================================
+PHASE 2B: OPTIMAL BOX FILLING (0/1 KNAPSACK DP | VAN CAPACITY = 15 kg)
+========================================================================
+
+DP State Table (Rows = Parcels in Sorted Order, Columns = Capacity 0..15 kg):
+Parcel |   0   1   2   3   4   5   6   7   8   9  10  11  12  13  14  15
+------------------------------------------------------------------------
+None   |   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0
+P06    |   0   0  25  25  25  25  25  25  25  25  25  25  25  25  25  25
+P03    |   0   0  25  35  35  60  60  60  60  60  60  60  60  60  60  60
+P04    |   0   0  25  35  35  60  60  75  85  85 110 110 110 110 110 110
+P02    |   0   0  25  35  35  60  60  75  85  85 110 110 120 120 135 145
+P01    |   0   0  25  35  40  60  65  75  85 100 110 115 125 125 150 150
+P05    |   0   0  25  35  40  60  65  75  85 100 110 115 125 125 150 150
+P07    |   0   0  25  35  40  60  65  75  85 100 110 115 125 125 150 150
+
+-> Optimal Priority Score Achieved : 150
+-> Total Packed Weight             : 14 / 15 kg
+-> Selected Parcels for Trip       : ['P06', 'P03', 'P04', 'P01']
+-> Deferred to Next Trip           : ['P02', 'P05', 'P07']
+
+========================================================================
+PHASE 3A: DIJKSTRA'S SHORTEST PATHS FROM CENTRAL HUB (NODE 0)
+========================================================================
+  To Sector_14(1)    :  4.0 km | Path: Central_Hub(0) -> Sector_14(1)
+  To Cyber_City(2)   :  9.0 km | Path: Central_Hub(0) -> Sector_14(1) -> Cyber_City(2)
+  To MG_Road(3)      :  6.5 km | Path: Central_Hub(0) -> MG_Road(3)
+  To Golf_Course(4)  : 10.5 km | Path: Central_Hub(0) -> MG_Road(3) -> Golf_Course(4)
+  To Sohna_Road(5)   :  8.0 km | Path: Central_Hub(0) -> Sohna_Road(5)
+  To Udyog_Vihar(6)  :  7.5 km | Path: Central_Hub(0) -> Sector_14(1) -> Udyog_Vihar(6)
+
+========================================================================
+PHASE 3B: FINAL DELIVERY ROUTE (NEAREST-NEIGHBOR TSP APPROXIMATION)
+========================================================================
+Required Customer Stops : ['Sector_14(1)', 'Cyber_City(2)', 'MG_Road(3)', 'Golf_Course(4)']
+Ordered Stop Sequence   : Central_Hub(0) -> Sector_14(1) -> Cyber_City(2) -> MG_Road(3) -> Golf_Course(4) -> Central_Hub(0)
+Turn-by-Turn Road Route : Central_Hub(0) -> Sector_14(1) -> Cyber_City(2) -> MG_Road(3) -> Golf_Course(4) -> MG_Road(3) -> Central_Hub(0)
+Total Route Distance    : 26.00 km
+
+Deadline Check (van speed = 30 km/h):
+  ID     Stop                Arrive(m)  Deadline(m)  Status
+  P06    MG_Road(3)               23.0           45  ON TIME
+  P03    Sector_14(1)              8.0           45  ON TIME
+  P04    Golf_Course(4)           31.0           60  ON TIME
+  P01    Cyber_City(2)            18.0           90  ON TIME
+  -> 4/4 packed parcels delivered on time
+
+========================================================================
+PHASE 4: PERFORMANCE TESTING across SMALL, MEDIUM, AND LARGE DATASETS
+========================================================================
+(each step timed 3 times; best run reported)
+Dataset  |     N     W    V    K |  MergeSort   Knapsack    Knap-1D   Dijkstra     NN-TSP |  Total(ms)
+---------------------------------------------------------------------------------------------------------
+Small    |    50   100   25   12 |      0.603      1.701      0.748      0.063      0.858 |      3.226
+Medium   |   250   300   75   53 |      4.276     26.370     12.044      0.199     11.685 |     42.530
+Large    |   600   500  150   94 |     16.142    102.043     46.197      0.652     50.886 |    169.724
+X-Large  |  1200   800  250  169 |     30.161    509.731    238.267      1.167    201.234 |    742.293
+
+[Correctness] Merge Sort == built-in sort, 2-D DP == 1-D DP, every tour visits all stops: PASSED
+[Data Saved]  'results\benchmark_results.csv'
+[Chart Saved] 'results\runtime_comparison.png' generated for report inclusion.

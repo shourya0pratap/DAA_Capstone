@@ -1,0 +1,90 @@
+========================================================================
+         MINI-COURIER PLANNER — CAPSTONE DEMONSTRATION
+         Dataset: city2_parcels.csv
+========================================================================
+
+--- Customer Delivery Network (Adjacency List) ---
+  [0] Central_Hub(0)     -> Mahipalpur(9) (3.0 km), Dwarka(1) (6.0 km), Vasant_Kunj(8) (5.5 km)
+  [1] Dwarka(1)          -> Central_Hub(0) (6.0 km), Janakpuri(2) (5.5 km), Mahipalpur(9) (7.0 km)
+  [2] Janakpuri(2)       -> Dwarka(1) (5.5 km), Rajouri(3) (4.0 km), Mahipalpur(9) (8.0 km)
+  [3] Rajouri(3)         -> Janakpuri(2) (4.0 km), Karol_Bagh(4) (4.5 km), Vasant_Kunj(8) (9.5 km)
+  [4] Karol_Bagh(4)      -> Rajouri(3) (4.5 km), Connaught(5) (3.0 km), Lajpat_Nagar(6) (8.5 km)
+  [5] Connaught(5)       -> Karol_Bagh(4) (3.0 km), Lajpat_Nagar(6) (6.0 km), Saket(7) (9.0 km)
+  [6] Lajpat_Nagar(6)    -> Connaught(5) (6.0 km), Saket(7) (4.0 km), Karol_Bagh(4) (8.5 km)
+  [7] Saket(7)           -> Lajpat_Nagar(6) (4.0 km), Vasant_Kunj(8) (5.0 km), Connaught(5) (9.0 km)
+  [8] Vasant_Kunj(8)     -> Central_Hub(0) (5.5 km), Saket(7) (5.0 km), Mahipalpur(9) (4.5 km), Rajouri(3) (9.5 km)
+  [9] Mahipalpur(9)      -> Central_Hub(0) (3.0 km), Vasant_Kunj(8) (4.5 km), Dwarka(1) (7.0 km), Janakpuri(2) (8.0 km)
+
+========================================================================
+PHASE 2A: PACKAGE PRIORITIZATION (MERGE SORT BY DEADLINE & DENSITY)
+========================================================================
+ID     Dest_Node          Weight(kg)   Value    Deadline(m)   Val/Wt
+------------------------------------------------------------------------
+C04    Mahipalpur(9)      2            20       30            10.0
+C07    Dwarka(1)          4            40       40            10.0
+C03    Janakpuri(2)       3            30       45            10.0
+C08    Vasant_Kunj(8)     3            35       50            11.67
+C02    Saket(7)           4            45       60            11.25
+C05    Karol_Bagh(4)      5            55       75            11.0
+C11    Connaught(5)       2            25       90            12.5
+C01    Connaught(5)       6            70       90            11.67
+C09    Rajouri(3)         6            50       100           8.33
+C10    Saket(7)           5            60       110           12.0
+C06    Lajpat_Nagar(6)    7            65       120           9.29
+C12    Lajpat_Nagar(6)    8            75       150           9.38
+
+========================================================================
+PHASE 2B: OPTIMAL BOX FILLING (0/1 KNAPSACK DP | VAN CAPACITY = 20 kg)
+========================================================================
+
+DP State Table (Rows = Parcels in Sorted Order, Columns = Capacity 0..20 kg):
+Parcel |   0   1   2   3   4   5   6   7   8   9  10  11  12  13  14  15  16  17  18  19  20
+--------------------------------------------------------------------------------------------
+None   |   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0   0
+C04    |   0   0  20  20  20  20  20  20  20  20  20  20  20  20  20  20  20  20  20  20  20
+C07    |   0   0  20  20  40  40  60  60  60  60  60  60  60  60  60  60  60  60  60  60  60
+C03    |   0   0  20  30  40  50  60  70  70  90  90  90  90  90  90  90  90  90  90  90  90
+C08    |   0   0  20  35  40  55  65  75  85  95 105 105 125 125 125 125 125 125 125 125 125
+C02    |   0   0  20  35  45  55  65  80  85 100 110 120 130 140 150 150 170 170 170 170 170
+C05    |   0   0  20  35  45  55  65  80  90 100 110 120 135 140 155 165 175 185 195 205 205
+C11    |   0   0  25  35  45  60  70  80  90 105 115 125 135 145 160 165 180 190 200 210 220
+C01    |   0   0  25  35  45  60  70  80  95 105 115 130 140 150 160 175 185 195 205 215 230
+C09    |   0   0  25  35  45  60  70  80  95 105 115 130 140 150 160 175 185 195 205 215 230
+C10    |   0   0  25  35  45  60  70  85  95 105 120 130 140 155 165 175 190 200 210 220 235
+C06    |   0   0  25  35  45  60  70  85  95 105 120 130 140 155 165 175 190 200 210 220 235
+C12    |   0   0  25  35  45  60  70  85  95 105 120 130 140 155 165 175 190 200 210 220 235
+
+-> Optimal Priority Score Achieved : 235
+-> Total Packed Weight             : 20 / 20 kg
+-> Selected Parcels for Trip       : ['C08', 'C02', 'C11', 'C01', 'C10']
+-> Deferred to Next Trip           : ['C04', 'C07', 'C03', 'C05', 'C09', 'C06', 'C12']
+
+========================================================================
+PHASE 3A: DIJKSTRA'S SHORTEST PATHS FROM CENTRAL HUB (NODE 0)
+========================================================================
+  To Dwarka(1)       :  6.0 km | Path: Central_Hub(0) -> Dwarka(1)
+  To Janakpuri(2)    : 11.0 km | Path: Central_Hub(0) -> Mahipalpur(9) -> Janakpuri(2)
+  To Rajouri(3)      : 15.0 km | Path: Central_Hub(0) -> Vasant_Kunj(8) -> Rajouri(3)
+  To Karol_Bagh(4)   : 19.5 km | Path: Central_Hub(0) -> Vasant_Kunj(8) -> Rajouri(3) -> Karol_Bagh(4)
+  To Connaught(5)    : 19.5 km | Path: Central_Hub(0) -> Vasant_Kunj(8) -> Saket(7) -> Connaught(5)
+  To Lajpat_Nagar(6) : 14.5 km | Path: Central_Hub(0) -> Vasant_Kunj(8) -> Saket(7) -> Lajpat_Nagar(6)
+  To Saket(7)        : 10.5 km | Path: Central_Hub(0) -> Vasant_Kunj(8) -> Saket(7)
+  To Vasant_Kunj(8)  :  5.5 km | Path: Central_Hub(0) -> Vasant_Kunj(8)
+  To Mahipalpur(9)   :  3.0 km | Path: Central_Hub(0) -> Mahipalpur(9)
+
+========================================================================
+PHASE 3B: FINAL DELIVERY ROUTE (NEAREST-NEIGHBOR TSP APPROXIMATION)
+========================================================================
+Required Customer Stops : ['Connaught(5)', 'Saket(7)', 'Vasant_Kunj(8)']
+Ordered Stop Sequence   : Central_Hub(0) -> Vasant_Kunj(8) -> Saket(7) -> Connaught(5) -> Central_Hub(0)
+Turn-by-Turn Road Route : Central_Hub(0) -> Vasant_Kunj(8) -> Saket(7) -> Connaught(5) -> Saket(7) -> Vasant_Kunj(8) -> Central_Hub(0)
+Total Route Distance    : 39.00 km
+
+Deadline Check (van speed = 30 km/h):
+  ID     Stop                Arrive(m)  Deadline(m)  Status
+  C08    Vasant_Kunj(8)           11.0           50  ON TIME
+  C02    Saket(7)                 21.0           60  ON TIME
+  C11    Connaught(5)             39.0           90  ON TIME
+  C01    Connaught(5)             39.0           90  ON TIME
+  C10    Saket(7)                 21.0          110  ON TIME
+  -> 5/5 packed parcels delivered on time

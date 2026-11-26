@@ -1,10 +1,10 @@
 # Mini-Courier Planner — Capstone Report
 
-**Course:** Design & Analysis of Algorithms (ETCCDA302)
-**Programme:** B.Tech CSE, K.R. Mangalam University
-**Faculty:** Dr. Shweta Agarwal
-**Student name:** ____________________
-**Roll number:** ____________________
+**Course:** Design & Analysis of Algorithms (ETCCDA302)  
+**Programme:** B.Tech CSE, K.R. Mangalam University  
+**Faculty:** Dr. Shweta Agarwal  
+**Student name:** Shourya Pratap Singh  
+**Roll number:** 2501010030  
 **Repository:** https://github.com/shourya0pratap/DAA_Capstone
 
 ## 1. Introduction
